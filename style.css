@@ -114,3 +114,10 @@ input[type=date],input[type=email]{width:100%;font-size:16px;padding:10px;border
 .loading{padding:80px 16px;text-align:center;color:var(--mute)}
 .banner .acts{display:flex;gap:2px;align-items:center;flex:none}
 .banner .x{background:none;color:var(--warnI);padding:6px 8px;font-size:20px;line-height:1}
+/* iPhone の Safari は日付・時刻の入力欄に独自の最小幅を持つので、枠からはみ出さないように素の見た目にする */
+html{-webkit-text-size-adjust:100%}
+input{max-width:100%}
+input[type=date],input[type=datetime-local]{-webkit-appearance:none;appearance:none;display:block;min-width:0;min-height:46px;text-align:left;color:var(--ink)}
+input[type=date]::-webkit-date-and-time-value,input[type=datetime-local]::-webkit-date-and-time-value{text-align:left}
+.tbox input[type=datetime-local],.tbox input[type=datetime-local]::-webkit-date-and-time-value{text-align:center}
+.sheet>div{overflow-x:hidden}

@@ -1,10 +1,11 @@
 // Edge Function: ワリカジの通知
 // - 画面から: saved（家事を保存した → 相手にプッシュ）/ thanks（ありがとう → 記録した人にプッシュ）/ closed（締めた → 2人に結果メール）/ test
 // - 毎朝8時の自動実行から: daily（精算日のお知らせメール、3日後のリマインド）
+// メールは nodemailer で送る（denomailer は日本語の件名を壊したので使わない）
 // メールアドレスはデータベース（auth.users）からだけ読む。コードには書かない
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
-import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
+import nodemailer from "npm:nodemailer@6.9.16";
 
 const APP_URL = "https://ae-b.github.io/warikaji/";
 const cors = {
@@ -59,12 +60,8 @@ async function mail(db: SupabaseClient, ms: Member[], subject: string, text: str
     const { data } = await db.auth.admin.getUserById(m.user_id);
     if (data.user?.email) to.push(data.user.email);
   }
-  const client = new SMTPClient({ connection: { hostname: "smtp.gmail.com", port: 465, tls: true, auth: { username: user, password: pass } } });
-  try {
-    await client.send({ from: `ワリカジ <${user}>`, to, subject, content: text });
-  } finally {
-    await client.close();
-  }
+  const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+  await t.sendMail({ from: { name: "ワリカジ", address: user }, to, subject, text });
 }
 
 // 2人の割合の文（例：「A 56%（12時間30分）・ B 44%（9時間50分）」）

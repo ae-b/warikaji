@@ -197,7 +197,7 @@ function topView() {
   const tags = t ? t.tags : S.localTags;
   const mine = sums(S.records), o = other();
   const pushBanner = (S.push === 'off' || (S.push === 'install' && isIOS())) && !noBanner()
-    ? `<div class="banner"><span>${S.push === 'off' ? '通知をオンにすると、相手の家事やありがとうが届きます' : 'ホーム画面に追加すると通知が届きます'}</span><span style="display:flex;gap:6px">${S.push === 'off' ? '<button data-a="pushOn">オンにする</button>' : ''}<button data-a="hideBanner" aria-label="閉じる">×</button></span></div>` : '';
+    ? `<div class="banner"><span>${S.push === 'off' ? '通知をオンにすると、相手の家事やありがとうが届きます' : 'ホーム画面に追加すると通知が届きます'}</span><span class="acts">${S.push === 'off' ? '<button data-a="pushOn">オンにする</button>' : ''}<button class="x" data-a="hideBanner" aria-label="閉じる">×</button></span></div>` : '';
   return `${pushBanner}${expired() ? `<div class="banner"><span>${S.open ? '精算期間が終わっています。' : '精算期間が未設定です。'}設定してね！</span><button data-tab="settle">${S.open ? '精算へ' : '設定する'}</button></div>` : ''}
   <div class="face">
    <div class="clock" id="clock">00:00:00</div>

@@ -31,7 +31,8 @@ const S = {
   login: { step: 0, email: '', err: '' },
   editRec: null, confirm: false, settleEdit: false, next: null,
   prof: null, thxFor: null, thxMsg: '', fatal: '',
-  push: 'checking', pushMsg: '',  // 通知の状態: unsupported / install / off / on / denied
+  push: 'checking', pushMsg: '',
+  sc: { date: undefined, key: '', msg: '' },  // ショートカット用キー（key は発行した直後だけ持つ）  // 通知の状態: unsupported / install / off / on / denied
 };
 
 const other = () => S.members.find((m) => m.user_id !== S.me.user_id) || { slot: S.me.slot === 'a' ? 'b' : 'a', name: '相手', icon: '' };
@@ -147,6 +148,25 @@ async function disablePush() {
 // 相手への通知・メールを頼む（失敗しても記録そのものには影響しない）
 function notify(action, extra) {
   sb.functions.invoke('kaji', { body: { action, ...extra } }).then(({ error }) => { if (error) console.warn('notify', action, error); });
+}
+
+const FN_URL = () => window.KAJI_CONFIG.url + '/functions/v1/kaji';
+
+async function loadScDate() {
+  const { data } = await sb.rpc('kaji_shortcut_key_date');
+  S.sc.date = data || null;
+  render();
+}
+
+function scSection() {
+  const c = S.sc;
+  const copyRow = (label, v, id) => `<div style="margin-top:8px"><small style="color:var(--mute)">${label}</small>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-top:2px"><input type="text" id="${id}" readonly value="${esc(v)}" style="margin:0;font-size:14px"><button class="btn ghost" style="width:auto;margin:0;min-height:40px;padding:6px 12px" data-a="copy" data-copy="${id}">コピー</button></div></div>`;
+  return `<label style="margin-top:20px">Siri・ショートカット</label>
+  <p style="margin:4px 0 0;font-size:15px">${c.date === undefined ? '確認中…' : c.date ? `キーは発行済みです（${new Date(c.date).toLocaleDateString('ja-JP')}）。` : 'iPhoneのショートカットから start / end / 保存するためのキーを発行します。'}</p>
+  ${c.key ? copyRow('ショートカット用キー（この画面を閉じると二度と表示されません）', c.key, 'sckey') + copyRow('送り先URL', FN_URL(), 'scurl') : ''}
+  ${c.date !== undefined ? `<button class="btn ${c.date ? 'ghost' : ''}" data-a="scKey">${c.date ? 'キーを作り直す（古いキーは使えなくなります）' : 'キーを発行する'}</button>` : ''}
+  ${c.msg ? `<p class="hint" style="text-align:left">${esc(c.msg)}</p>` : ''}`;
 }
 
 function pushSection() {
@@ -268,7 +288,8 @@ function profSheet() {
   <p class="hint">${nm(other())}の名前とアイコンは、本人だけが変えられます</p>
   <div class="err" id="prer"></div>
   <button class="btn" data-a="saveProf">保存</button>
-  ${pushSection()}<button class="btn ghost" data-a="closeProf">キャンセル</button></div></div>`;
+  ${pushSection()}
+  ${scSection()}<button class="btn ghost" data-a="closeProf">キャンセル</button></div></div>`;
 }
 
 function sums(recs) {
@@ -448,8 +469,20 @@ document.addEventListener('click', (ev) => {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
-  if (a === 'profile') { S.prof = { name: S.me.name, icon: S.me.icon }; return render(); }
-  if (a === 'closeProf') { S.prof = null; return render(); }
+  if (a === 'profile') { S.prof = { name: S.me.name, icon: S.me.icon }; S.sc = { date: undefined, key: '', msg: '' }; render(); return loadScDate(); }
+  if (a === 'closeProf') { S.prof = null; S.sc.key = ''; return render(); }
+  if (a === 'scKey') return run(async () => {
+    S.prof.name = $('pn').value;
+    S.sc.key = ok(await sb.rpc('kaji_new_shortcut_key'));
+    S.sc.date = new Date().toISOString();
+    S.sc.msg = 'キーと送り先URLをショートカットに貼り付けてね';
+  });
+  if (a === 'copy') {
+    const el = $(b.dataset.copy);
+    if ($('pn')) S.prof.name = $('pn').value;
+    navigator.clipboard.writeText(el.value).then(() => { S.sc.msg = 'コピーしました'; render(); }, () => { el.select(); S.sc.msg = '長押しでコピーしてね'; render(); });
+    return;
+  }
   if (a === 'saveProf') {
     const n = $('pn').value.trim();
     if (!n) { $('prer').textContent = '名前を入れてね'; return; }

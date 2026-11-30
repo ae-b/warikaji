@@ -30,7 +30,23 @@
 | `config.js` | Supabase の URL と公開用キー |
 | `supabase/migrations/` | データベースの定義 |
 
-## これから
+## 通知とメール（②）
 
-- ② プッシュ通知（保存・ありがとう）と、精算日の朝の自動メール
-- ③ Siri / ショートカットで start・end
+- Edge Function `kaji`（`supabase/functions/kaji`）。secrets: `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `SMTP_USER` / `SMTP_PASS` / `CRON_SECRET`
+- 毎朝8時（日本時間）に pg_cron `kaji-daily` が精算日を確認してメールする
+
+## Siri・ショートカット（③）
+
+アプリのプロフィール →「キーを発行する」で、1人1つのショートカット用キーを作る。
+
+`POST https://xhlaqedydttpnhnydlrx.supabase.co/functions/v1/kaji`
+ヘッダ `x-kaji-key: <キー>`、本文 JSON `{"action":"sc","op":"start"}`
+
+| op | すること |
+|---|---|
+| `status` | 今の状態 |
+| `start` | 計測を始める |
+| `end` | 計測を止める（返事に家事タグの一覧 `tags`） |
+| `save` | `tags_text`（改行区切り）のタグで保存し、相手に通知 |
+
+返事の `message` を「結果を表示」すると Siri が読み上げる。

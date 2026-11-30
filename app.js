@@ -48,7 +48,7 @@ const av = (m, sz = 28, ic) => {
 // ---------- 起動 ----------
 async function init() {
   const cfg = window.KAJI_CONFIG || {};
-  sb = supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, detectSessionInUrl: false } });
+  sb = supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, detectSessionInUrl: false, storageKey: 'warikaji-auth' } }); // RSSリーダー（同じ github.io）とログイン状態を分ける
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   if (S.session) await enter(); else render();
@@ -429,6 +429,15 @@ document.addEventListener('change', (ev) => {
   }
 });
 
+function loginErr(e) {
+  const m = e.message || '';
+  if (/not_allowed|Database error/i.test(m)) return 'このアプリは登録された2人だけが使えます';
+  const sec = m.match(/after (\d+) seconds?/);
+  if (sec) return `続けて送れるのは1分に1回までです。${sec[1]}秒たってからもう一度押してね`;
+  if (e.status === 429) return '送る回数が多すぎます。しばらく待ってからもう一度押してね';
+  return '送れませんでした：' + m;
+}
+
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   if (S.busy) return;
@@ -438,7 +447,7 @@ document.addEventListener('submit', async (ev) => {
     const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
     S.busy = false;
     S.login = error
-      ? { step: 0, email, err: /not_allowed|Database error/i.test(error.message) ? 'このアプリは登録された2人だけが使えます' : '送れませんでした：' + error.message }
+      ? { step: 0, email, err: loginErr(error) }
       : { step: 1, email, err: '' };
     return render();
   }

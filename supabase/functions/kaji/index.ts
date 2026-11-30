@@ -110,6 +110,11 @@ Deno.serve(async (req) => {
     if (body.action === "daily") {
       const secret = Deno.env.get("CRON_SECRET")?.trim();
       if (!secret || req.headers.get("x-cron-secret")?.trim() !== secret) return json({ error: "forbidden" }, 403);
+      if ((body as { test?: string }).test === "mail") { // 動作確認用：slot a の人にだけテストメールを送る
+        const a = (await members(db)).filter((m) => m.slot === "a");
+        await mail(db, a, "【ワリカジ】メールのテスト", `ワリカジからのテストメールです。これが届いていれば、精算日のお知らせも届きます。\n\n${APP_URL}\n`);
+        return json({ sent: "test" });
+      }
       const r = await daily(db);
       console.log("daily", JSON.stringify(r));
       return json(r);

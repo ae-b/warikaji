@@ -1,0 +1,5 @@
+project_id = "xhlaqedydttpnhnydlrx"
+
+# ログイン確認は関数の中（auth.getUser）で行う。毎朝の自動実行は x-cron-secret で確認する
+[functions.kaji]
+verify_jwt = false

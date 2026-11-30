@@ -31,6 +31,7 @@ const S = {
   login: { step: 0, email: '', err: '' },
   editRec: null, confirm: false, settleEdit: false, next: null,
   prof: null, thxFor: null, thxMsg: '', fatal: '',
+  push: 'checking', pushMsg: '',  // 通知の状態: unsupported / install / off / on / denied
 };
 
 const other = () => S.members.find((m) => m.user_id !== S.me.user_id) || { slot: S.me.slot === 'a' ? 'b' : 'a', name: '相手', icon: '' };
@@ -49,6 +50,7 @@ const av = (m, sz = 28, ic) => {
 async function init() {
   const cfg = window.KAJI_CONFIG || {};
   sb = supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, detectSessionInUrl: false, storageKey: 'warikaji-auth' } }); // RSSリーダー（同じ github.io）とログイン状態を分ける
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   if (S.session) await enter(); else render();
@@ -65,6 +67,7 @@ async function enter() {
   }
   S.me = data;
   await load();
+  await checkPush();
   render();
 }
 
@@ -95,6 +98,71 @@ async function run(fn) {
   render();
 }
 const ok = (res) => { if (res.error) throw res.error; return res.data; };
+
+// ---------- 通知 ----------
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const noBanner = () => { try { return localStorage.getItem('kaji-push-banner') === 'hide'; } catch { return false; } };
+
+async function checkPush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    S.push = isIOS() && !standalone() ? 'install' : 'unsupported'; return;
+  }
+  if (Notification.permission === 'denied') { S.push = 'denied'; return; }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    S.push = sub && Notification.permission === 'granted' ? 'on' : 'off';
+    if (sub) await saveSub(sub); // 端末の登録を最新にしておく
+  } catch { S.push = 'off'; }
+}
+
+async function saveSub(sub) {
+  const j = sub.toJSON();
+  ok(await sb.from('kaji_push_subs').upsert({ endpoint: j.endpoint, user_id: S.me.user_id, p256dh: j.keys.p256dh, auth: j.keys.auth }));
+}
+
+function b64u(s) {
+  const p = '='.repeat((4 - (s.length % 4)) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+async function enablePush() {
+  const perm = await Notification.requestPermission(); // ボタンを押した直後に呼ぶ必要がある（iPhone）
+  if (perm !== 'granted') { S.push = perm === 'denied' ? 'denied' : 'off'; return; }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(window.KAJI_CONFIG.vapidKey) });
+  await saveSub(sub);
+  S.push = 'on';
+  S.pushMsg = '通知をオンにしました。テストを送ってみてね';
+}
+
+async function disablePush() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) { ok(await sb.from('kaji_push_subs').delete().eq('endpoint', sub.endpoint)); await sub.unsubscribe(); }
+  S.push = 'off'; S.pushMsg = 'この端末の通知をオフにしました';
+}
+
+// 相手への通知・メールを頼む（失敗しても記録そのものには影響しない）
+function notify(action, extra) {
+  sb.functions.invoke('kaji', { body: { action, ...extra } }).then(({ error }) => { if (error) console.warn('notify', action, error); });
+}
+
+function pushSection() {
+  const t = {
+    checking: '確認中…',
+    install: 'iPhoneでは、Safariの共有ボタン →「ホーム画面に追加」から開くと通知を受け取れます。',
+    unsupported: 'このブラウザは通知に対応していません。',
+    denied: '通知が拒否されています。iPhoneの「設定 → 通知 → ワリカジ」から許可してね。',
+    off: '相手が家事を保存したときや、ありがとうが届いたときに、この端末にお知らせします。',
+    on: 'この端末で通知を受け取っています。',
+  }[S.push];
+  return `<label style="margin-top:14px">通知</label><p style="margin:4px 0 0;font-size:15px">${t}</p>
+  ${S.push === 'off' ? '<button class="btn" data-a="pushOn">この端末で通知を受け取る</button>' : ''}
+  ${S.push === 'on' ? '<div class="row"><button class="btn ghost" data-a="pushTest">テストを送る</button><button class="btn ghost" data-a="pushOff">オフにする</button></div>' : ''}
+  ${S.pushMsg ? `<p class="hint" style="text-align:left">${esc(S.pushMsg)}</p>` : ''}`;
+}
 
 // ---------- 画面 ----------
 function render() {
@@ -128,7 +196,9 @@ function topView() {
   const t = S.timer, running = t && !t.end_at, done = t && t.end_at;
   const tags = t ? t.tags : S.localTags;
   const mine = sums(S.records), o = other();
-  return `${expired() ? `<div class="banner"><span>${S.open ? '精算期間が終わっています。' : '精算期間が未設定です。'}設定してね！</span><button data-tab="settle">${S.open ? '精算へ' : '設定する'}</button></div>` : ''}
+  const pushBanner = (S.push === 'off' || (S.push === 'install' && isIOS())) && !noBanner()
+    ? `<div class="banner"><span>${S.push === 'off' ? '通知をオンにすると、相手の家事やありがとうが届きます' : 'ホーム画面に追加すると通知が届きます'}</span><span style="display:flex;gap:6px">${S.push === 'off' ? '<button data-a="pushOn">オンにする</button>' : ''}<button data-a="hideBanner" aria-label="閉じる">×</button></span></div>` : '';
+  return `${pushBanner}${expired() ? `<div class="banner"><span>${S.open ? '精算期間が終わっています。' : '精算期間が未設定です。'}設定してね！</span><button data-tab="settle">${S.open ? '精算へ' : '設定する'}</button></div>` : ''}
   <div class="face">
    <div class="clock" id="clock">00:00:00</div>
    <div class="state">${running ? '家事中…' : done ? '終了。タグを選んで保存してね' : '始めるときに start'}</div>
@@ -197,7 +267,8 @@ function profSheet() {
   <label class="upl">写真をえらぶ<input type="file" id="pf" accept="image/*"></label>
   <p class="hint">${nm(other())}の名前とアイコンは、本人だけが変えられます</p>
   <div class="err" id="prer"></div>
-  <button class="btn" data-a="saveProf">保存</button><button class="btn ghost" data-a="closeProf">キャンセル</button></div></div>`;
+  <button class="btn" data-a="saveProf">保存</button>
+  ${pushSection()}<button class="btn ghost" data-a="closeProf">キャンセル</button></div></div>`;
 }
 
 function sums(recs) {
@@ -343,6 +414,7 @@ document.addEventListener('click', (ev) => {
     S.records = [rec, ...S.records].sort((x, y) => ms(y.start_at) - ms(x.start_at));
     S.timer = null; S.localTags = []; S.timeEdit = false;
     S.toast = `${dur(ms(t.end_at) - ms(t.start_at))}を保存しました（${t.tags.join('・')}）`;
+    notify('saved', { record_id: rec.id });
   });
   if (a === 'more') { S.show += 10; return render(); }
   if (a === 'closeSheet') { S.editRec = null; S.confirm = false; return render(); }
@@ -370,6 +442,7 @@ document.addEventListener('click', (ev) => {
     const msg = ($('tm').value.trim() || 'ありがとう').slice(0, 40), id = S.thxFor;
     return run(async () => {
       ok(await sb.rpc('kaji_thank', { rec: id, msg }));
+      notify('thanks', { record_id: id });
       const x = S.records.find((y) => y.id === id); x.thanks_msg = msg; x.thanks_at = new Date().toISOString();
       S.thxFor = null; S.toast = `${mem(x.user_id).name}に「${msg}」を送りました`;
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -401,6 +474,7 @@ document.addEventListener('click', (ev) => {
     if (!S.confirm) { S.confirm = true; return render(); }
     return run(async () => {
       const pid = ok(await sb.rpc('kaji_close_period'));
+      notify('closed', { period_id: pid });
       const ns = addDays(S.open.end_date, 1);
       S.next = { s: ns, e: monthEnd(ns, 2) };
       S.past[pid] = S.records;
@@ -408,6 +482,13 @@ document.addEventListener('click', (ev) => {
       S.sel = 'p' + pid; S.confirm = false;
     });
   }
+  if (a === 'pushOn') return run(async () => { S.pushMsg = ''; try { await enablePush(); } catch (e) { S.pushMsg = 'オンにできませんでした：' + (e.message || e); } });
+  if (a === 'pushOff') return run(disablePush);
+  if (a === 'pushTest') return run(async () => {
+    const { data, error } = await sb.functions.invoke('kaji', { body: { action: 'test' } });
+    S.pushMsg = error ? 'テストを送れませんでした' : data.sent ? 'テストを送りました。数秒で届くはずです' : '送り先の端末が見つかりませんでした';
+  });
+  if (a === 'hideBanner') { try { localStorage.setItem('kaji-push-banner', 'hide'); } catch {} return render(); }
   if (a === 'noClose') { S.confirm = false; return render(); }
   if (a === 'logout') return run(async () => { await sb.auth.signOut(); S.session = null; S.me = null; S.login = { step: 0, email: '', err: '' }; });
   if (a === 'back') { S.login = { step: 0, email: S.login.email, err: '' }; return render(); }
